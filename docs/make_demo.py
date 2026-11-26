@@ -30,8 +30,8 @@ printed at the end (``--facts`` also writes them to a JSON file). Run it again
 after a change to the plugin; the steps are the same each time.
 
 The script uses some of napari's private attributes (the Qt window, the canvas
-transform, a layer's slice input) and has been run with napari 0.7.0 and PyQt6
-on macOS.
+transform, a layer's slice input) and has been run with napari 0.6.6, 0.7.0
+and 0.10.0 with PyQt6 on macOS.
 """
 
 from __future__ import annotations
@@ -205,26 +205,36 @@ def build_layout(image: np.ndarray, boxes: np.ndarray):
     return viewers, layers
 
 
+def _camera(viewer):
+    """Return the viewer's camera without napari >= 0.9 deprecation warnings."""
+    scene = getattr(viewer, "scene", None)
+    return scene.camera if scene is not None else viewer.camera
+
+
 def frame_region(viewer) -> None:
     """Centre a 2D viewer's camera on REGION and zoom so that it fills the canvas."""
     canvas = viewer.window._qt_viewer.canvas.native
     displayed = list(viewer.dims.displayed)
-    viewer.camera.center = tuple(sum(REGION[d]) / 2 for d in displayed)
+    cam = _camera(viewer)
+    cam.center = tuple(sum(REGION[d]) / 2 for d in displayed)
     heights = [REGION[d][1] - REGION[d][0] for d in displayed]
-    viewer.camera.zoom = min(canvas.height() / heights[0], canvas.width() / heights[1])
+    cam.zoom = min(canvas.height() / heights[0], canvas.width() / heights[1])
 
 
 def world_to_canvas(viewer, world) -> tuple[float, float]:
     """A world point in canvas coordinates (logical pixels) of a 2D viewer.
 
-    The inverse of napari's own ``_map_canvas2world``; the round trip is
+    The inverse of napari's canvas-to-world mapping; the round trip is
     checked, so a change in napari's canvas transform stops the recording.
     """
     vispy_canvas = viewer.window._qt_viewer.canvas
     transform = vispy_canvas.view.transform * vispy_canvas.view.scene.transform
     displayed = list(viewer.dims.displayed)
     x, y = transform.map([world[displayed[1]], world[displayed[0]]])[:2]
-    back = vispy_canvas._map_canvas2world((x, y), vispy_canvas.view)
+    if hasattr(viewer, "canvas_to_world"):
+        back = viewer.canvas_to_world((y, x))
+    else:
+        back = vispy_canvas._map_canvas2world((x, y), vispy_canvas.view)
     assert np.allclose([back[d] for d in displayed], [world[d] for d in displayed], atol=1e-3), (world, back)
     return float(x), float(y)
 
@@ -629,10 +639,11 @@ def produce(out_dir: Path, gif: Path) -> dict:
     yz.dims.set_point(2, round(centre[2]))
     for viewer in viewers[:3]:
         frame_region(viewer)
-    v3d.camera.center = (sum(REGION[0]) / 2, sum(REGION[1]) / 2, sum(REGION[2]) / 2)
-    v3d.camera.angles = (-25.0, 20.0, 90.0)
-    v3d.camera.perspective = 30.0
-    v3d.camera.zoom = 1.3 * v3d.window._qt_viewer.canvas.native.width() / (REGION[2][1] - REGION[2][0])
+    cam3d = _camera(v3d)
+    cam3d.center = (sum(REGION[0]) / 2, sum(REGION[1]) / 2, sum(REGION[2]) / 2)
+    cam3d.angles = (-25.0, 20.0, 90.0)
+    cam3d.perspective = 30.0
+    cam3d.zoom = 1.3 * v3d.window._qt_viewer.canvas.native.width() / (REGION[2][1] - REGION[2][0])
     main.mode = "select"
     main.selected_data = set()
     for _ in range(10):
@@ -644,7 +655,7 @@ def produce(out_dir: Path, gif: Path) -> dict:
     rec.highlight = k
     # Mouse positions arrive in whole logical pixels: a drag can end up to about
     # one pixel short, so positions are checked to 1.5 pixels (in voxels).
-    tol = 1.5 / xy.camera.zoom
+    tol = 1.5 / _camera(xy).zoom
     facts["position_tolerance_voxels"] = round(tol, 4)
 
     # -- 1. The layout. -----------------------------------------------------
@@ -792,9 +803,9 @@ def produce(out_dir: Path, gif: Path) -> dict:
     rec.caption = "The 3D view draws every box as a wireframe"
     rec.mark("turn 3D")
     assert lay_3d.nshapes == len(main.bounding_boxes), "the 3D view does not draw one wireframe per box"
-    angles = tuple(v3d.camera.angles)
+    angles = tuple(cam3d.angles)
     rec.turn_3d(frames=24)
-    assert tuple(v3d.camera.angles) != angles, "the 3D view did not turn"
+    assert tuple(cam3d.angles) != angles, "the 3D view did not turn"
     rec.cursor3d = None
     rec.grab(14)
 
@@ -809,8 +820,9 @@ def produce(out_dir: Path, gif: Path) -> dict:
     main.selected_data = {main._bbox_index_to_path_index(k)}  # the dragged box, selected in the canvas
     for _ in range(20):
         QApplication.processEvents()
-    xy.camera.center = tuple(resized.mean(axis=0)[1:])  # closer in, around the dragged box
-    xy.camera.zoom = xy.window._qt_viewer.canvas.native.width() / 130.0
+    cam_xy = _camera(xy)
+    cam_xy.center = tuple(resized.mean(axis=0)[1:])  # closer in, around the dragged box
+    cam_xy.zoom = xy.window._qt_viewer.canvas.native.width() / 130.0
     for _ in range(10):
         QApplication.processEvents()
     panel_png = out_dir / "screenshot-panel.png"
