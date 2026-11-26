@@ -439,11 +439,12 @@ class SpatialIndex:
         Parameters
         ----------
         indices : Sequence[int]
-            Unique indices of the boxes to remove, as a list or tuple.
+            Indices of the boxes to remove, as a list or tuple. Duplicate
+            indices are ignored.
         """
         if not indices:
             return
-        indices_to_remove = np.asarray(indices, dtype=int)
+        indices_to_remove = np.unique(np.asarray(indices, dtype=int))
         if len(indices_to_remove) == 0:
             return
         if np.any(indices_to_remove < 0) or np.any(indices_to_remove >= self._count):
