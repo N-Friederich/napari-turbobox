@@ -97,9 +97,9 @@ class BoundingBoxControlWidget(QWidget):
         group = QGroupBox("Quick Create")
         vbox = QVBoxLayout()
         group.setLayout(vbox)
-        btn_draw = QPushButton("Draw New BBox (Interactive)")
-        btn_draw.clicked.connect(self._start_draw_mode)
-        vbox.addWidget(btn_draw)
+        self.draw_btn = QPushButton("Draw New BBox (Interactive)")
+        self.draw_btn.clicked.connect(self._start_draw_mode)
+        vbox.addWidget(self.draw_btn)
         btn_from_image = QPushButton("Fit Current Image Layer")
         btn_from_image.clicked.connect(self._create_from_image)
         vbox.addWidget(btn_from_image)
@@ -315,6 +315,7 @@ class BoundingBoxControlWidget(QWidget):
             except Exception as e:
                 logger.warning("Could not disconnect from previous layer:%s", e)
         layer = self._current_layer()
+        self._update_draw_button(layer)
         if layer is None:
             self.status_label.setText("No bounding box layer selected.")
             self.bbox_list.clear()
@@ -375,6 +376,14 @@ class BoundingBoxControlWidget(QWidget):
         path_idx = next(iter(layer.selected_data))  # a shape index of the current view
         return layer._path_index_to_bbox_index(path_idx)
 
+    def _update_draw_button(self, layer: TurboBoxLayer | None) -> None:
+        """Disable the draw button and set a tooltip when the target layer is read-only."""
+        read_only = layer is not None and not getattr(layer, "_interactive", True)
+        self.draw_btn.setEnabled(not read_only)
+        self.draw_btn.setToolTip(
+            "Disabled because the selected layer is read-only." if read_only else ""
+        )
+
     def _start_draw_mode(self) -> None:
         """Put the target layer in napari's Add Rectangle mode to draw a box."""
         layer = self._current_layer()
@@ -382,6 +391,8 @@ class BoundingBoxControlWidget(QWidget):
             self.status_label.setText(
                 "❌ No bounding box layer selected. Click 'Add Bounding Box Layer' first!"
             )
+            return
+        if not getattr(layer, "_interactive", True):
             return
         logger.debug("DRAW MODE ACTIVATED")
         self.viewer.layers.selection.active = layer

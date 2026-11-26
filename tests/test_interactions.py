@@ -810,5 +810,77 @@ class TestExtremeCases:
             bbox_layer.add_boxes(boxes)
 
 
+class TestReadOnlyDrawButton:
+    """Tests for the Draw New BBox button state on read-only vs editable layers."""
+
+    @staticmethod
+    def _find_draw_button(widget):
+        from qtpy.QtWidgets import QPushButton
+
+        for btn in widget.findChildren(QPushButton):
+            if "Draw New BBox" in btn.text():
+                return btn
+        raise AssertionError("Draw New BBox button not found")
+
+    def test_draw_button_disabled_with_tooltip_for_readonly_layer(self, make_napari_viewer):
+        from napari_turbobox.layer import TurboBoxLayer
+        from napari_turbobox.widget import BoundingBoxControlWidget
+
+        viewer = make_napari_viewer()
+        layer = TurboBoxLayer(ndim=3, interactive=False, name="ReadOnly")
+        viewer.add_layer(layer)
+        widget = BoundingBoxControlWidget(viewer)
+        try:
+            draw_btn = self._find_draw_button(widget)
+            assert not draw_btn.isEnabled()
+            assert "read-only" in draw_btn.toolTip().lower()
+            status_before = widget.status_label.text()
+            draw_btn.click()
+            widget._start_draw_mode()
+            assert widget.status_label.text() == status_before
+            assert "DRAW MODE ACTIVE" not in widget.status_label.text()
+            assert layer.mode == Mode.PAN_ZOOM
+        finally:
+            widget.close()
+
+    def test_draw_button_toggles_between_editable_and_readonly_layers(self, make_napari_viewer):
+        from napari_turbobox.layer import TurboBoxLayer
+        from napari_turbobox.widget import BoundingBoxControlWidget
+
+        viewer = make_napari_viewer()
+        editable = TurboBoxLayer(ndim=3, interactive=True, name="Editable")
+        readonly = TurboBoxLayer(ndim=3, interactive=False, name="ReadOnly")
+        viewer.add_layer(editable)
+        viewer.add_layer(readonly)
+        widget = BoundingBoxControlWidget(viewer)
+        try:
+            draw_btn = self._find_draw_button(widget)
+            # Editable layer selected first
+            assert widget._current_layer() is editable
+            assert draw_btn.isEnabled()
+            assert draw_btn.toolTip() == ""
+
+            # Switch to read-only layer
+            widget.layer_combo.setCurrentIndex(1)
+            assert widget._current_layer() is readonly
+            assert not draw_btn.isEnabled()
+            assert "read-only" in draw_btn.toolTip().lower()
+
+            # Switch back to editable layer
+            widget.layer_combo.setCurrentIndex(0)
+            assert widget._current_layer() is editable
+            assert draw_btn.isEnabled()
+            assert draw_btn.toolTip() == ""
+
+            # Removing all layers leaves button enabled without stale read-only tooltip
+            viewer.layers.remove(readonly)
+            viewer.layers.remove(editable)
+            assert widget._current_layer() is None
+            assert draw_btn.isEnabled()
+            assert draw_btn.toolTip() == ""
+        finally:
+            widget.close()
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "--tb=short"])
