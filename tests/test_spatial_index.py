@@ -217,6 +217,46 @@ def test_spatial_index_query_point_approximate():
     assert index.query_point_approximate(np.array([15, 15])) == []
 
 
+def test_spatial_index_remove_boxes_deduplicates_indices():
+    """Passing duplicate indices to remove_boxes removes each box once without IndexError."""
+    boxes = np.array(
+        [
+            [[0, 0, 0], [10, 10, 10]],
+            [[5, 5, 5], [15, 15, 15]],
+            [[20, 20, 20], [30, 30, 30]],
+        ],
+        dtype=float,
+    )
+    index = SpatialIndex(boxes)
+
+    def _assert_mappings_valid(idx):
+        for d in range(idx._ndim):
+            assert np.all(np.diff(idx._sorted_mins[d]) >= 0)
+            assert np.all(np.diff(idx._sorted_maxs[d]) >= 0)
+            for pos, box_id in enumerate(idx._sorted_indices_mins[d]):
+                assert idx._position_in_sorted_mins[d][box_id] == pos
+            for pos, box_id in enumerate(idx._sorted_indices_maxs[d]):
+                assert idx._position_in_sorted_maxs[d][box_id] == pos
+
+    index.remove_boxes([1, 1])
+    assert index._count == 2
+    assert index.query_point(np.array([2, 2, 2])) == [0]
+    assert index.query_point(np.array([12, 12, 12])) == []
+    assert index.query_point(np.array([25, 25, 25])) == [1]
+    _assert_mappings_valid(index)
+
+    # Duplicate mixed with out-of-range indices
+    index.remove_boxes([0, 0, -1, 99])
+    assert index._count == 1
+    assert index.query_point(np.array([25, 25, 25])) == [0]
+    _assert_mappings_valid(index)
+
+    # Duplicate removal of the last remaining box
+    index.remove_boxes([0, 0])
+    assert index._count == 0
+    assert index.query_point(np.array([25, 25, 25])) == []
+
+
 if __name__ == "__main__":
     test_spatial_index_query()
     test_spatial_index_update_box()
