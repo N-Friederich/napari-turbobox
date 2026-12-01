@@ -47,6 +47,7 @@ class BoundingBoxControlWidget(QWidget):
         self.setWindowTitle("napari-TurboBox")
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._watched_layer = None
+        self._name_watched_layers: list[TurboBoxLayer] = []
         if self.viewer is not None:
             layers_events = self.viewer.layers.events
             layers_events.inserted.connect(self.refresh_layers)
@@ -85,6 +86,7 @@ class BoundingBoxControlWidget(QWidget):
                 )
             except Exception:
                 pass
+        self._sync_name_connections([])
         if self.viewer is not None:
             try:
                 layers_events = self.viewer.layers.events
@@ -208,14 +210,40 @@ class BoundingBoxControlWidget(QWidget):
         Runs on every change of the viewer's layer list. Afterwards the first
         TurboBoxLayer is the target, even if another one was selected before.
         """
+        current_layers: list[TurboBoxLayer] = []
         self.layer_combo.blockSignals(True)
         self.layer_combo.clear()
         if self.viewer is not None:
             for layer in self.viewer.layers:
                 if isinstance(layer, TurboBoxLayer):
+                    current_layers.append(layer)
                     self.layer_combo.addItem(layer.name, layer)
         self.layer_combo.blockSignals(False)
+        self._sync_name_connections(current_layers)
         self._on_layer_change(self.layer_combo.currentIndex())
+
+    def _sync_name_connections(self, current_layers: list[TurboBoxLayer]) -> None:
+        """Connect ``events.name`` for tracked layers and disconnect removed ones."""
+        for layer in self._name_watched_layers:
+            if not any(layer is cur for cur in current_layers):
+                try:
+                    layer.events.name.disconnect(self._on_layer_renamed)
+                except Exception:
+                    pass
+        for layer in current_layers:
+            if not any(layer is watched for watched in self._name_watched_layers):
+                try:
+                    layer.events.name.connect(self._on_layer_renamed)
+                except Exception as e:
+                    logger.warning("Could not connect to layer name events:%s", e)
+        self._name_watched_layers = list(current_layers)
+
+    def _on_layer_renamed(self, event=None) -> None:
+        """Update the combo box label when a tracked TurboBoxLayer is renamed."""
+        for index in range(self.layer_combo.count()):
+            layer = self.layer_combo.itemData(index)
+            if isinstance(layer, TurboBoxLayer) and self.layer_combo.itemText(index) != layer.name:
+                self.layer_combo.setItemText(index, layer.name)
 
     def _current_layer(self) -> TurboBoxLayer | None:
         layer = self.layer_combo.currentData()

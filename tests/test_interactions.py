@@ -882,5 +882,73 @@ class TestReadOnlyDrawButton:
             widget.close()
 
 
+class TestLayerRenameDropdown:
+    """Tests that the control panel combo box tracks layer renames and cleans up listeners."""
+
+    def test_dropdown_updates_when_layer_renamed(self, make_napari_viewer):
+        from napari_turbobox.layer import TurboBoxLayer
+        from napari_turbobox.widget import BoundingBoxControlWidget
+
+        viewer = make_napari_viewer()
+        layer_a = TurboBoxLayer(ndim=3, name="LayerA")
+        layer_b = TurboBoxLayer(ndim=3, name="LayerB")
+        viewer.add_layer(layer_a)
+        viewer.add_layer(layer_b)
+        widget = BoundingBoxControlWidget(viewer)
+        try:
+            widget.layer_combo.setCurrentIndex(1)
+            assert widget._current_layer() is layer_b
+
+            # Rename the non-selected layer: dropdown text updates without changing selection
+            layer_a.name = "LayerA_Renamed"
+            assert widget.layer_combo.itemText(0) == "LayerA_Renamed"
+            assert widget.layer_combo.currentIndex() == 1
+            assert widget._current_layer() is layer_b
+
+            # Rename the selected layer: dropdown text updates and keeps it selected
+            layer_b.name = "LayerB_Renamed"
+            assert widget.layer_combo.itemText(1) == "LayerB_Renamed"
+            assert widget.layer_combo.currentText() == "LayerB_Renamed"
+            assert widget._current_layer() is layer_b
+        finally:
+            widget.close()
+
+    @staticmethod
+    def _has_widget_callback(layer, widget) -> bool:
+        for cb in layer.events.name.callbacks:
+            if isinstance(cb, tuple) and len(cb) == 2 and callable(cb[0]) and cb[0]() is widget:
+                return True
+            if getattr(cb, "__self__", None) is widget:
+                return True
+        return False
+
+    def test_rename_event_disconnected_on_remove_and_close(self, make_napari_viewer):
+        from napari_turbobox.layer import TurboBoxLayer
+        from napari_turbobox.widget import BoundingBoxControlWidget
+
+        viewer = make_napari_viewer()
+        layer1 = TurboBoxLayer(ndim=3, name="One")
+        layer2 = TurboBoxLayer(ndim=3, name="Two")
+        viewer.add_layer(layer1)
+        viewer.add_layer(layer2)
+
+        widget = BoundingBoxControlWidget(viewer)
+        try:
+            assert self._has_widget_callback(layer1, widget)
+            assert self._has_widget_callback(layer2, widget)
+
+            viewer.layers.remove(layer1)
+            assert not self._has_widget_callback(layer1, widget)
+            assert self._has_widget_callback(layer2, widget)
+            layer1.name = "RemovedLayerRenamed"
+            assert widget.layer_combo.count() == 1
+            assert widget.layer_combo.itemText(0) == "Two"
+        finally:
+            widget.close()
+
+        assert not self._has_widget_callback(layer2, widget)
+        layer2.name = "AfterCloseRenamed"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "--tb=short"])
