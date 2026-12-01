@@ -1,6 +1,31 @@
 Changelog
 =========
 
+v0.1.2 (unreleased)
+-------------------
+
+Changed
+~~~~~~~
+
+* The README states that the benchmark numbers are the ones reported in the
+  paper and correspond to version 0.1.0. Provenance and reproduction steps
+  are in ``docs/benchmark.md``.
+
+Fixed
+~~~~~
+
+* Native and COCO export in the control panel now ask before overwriting an
+  existing file when the ``.npy`` or ``.json`` extension is appended after the
+  file dialog. Before, such a file was overwritten without a prompt.
+* *Draw New BBox* is disabled for read-only layers and its tooltip says why.
+  Before, the button showed "DRAW MODE ACTIVE" although nothing could be
+  drawn.
+* The layer dropdown in the control panel follows a renamed layer.
+* ``SpatialIndex.remove_boxes`` accepts duplicate indices instead of raising
+  ``IndexError``.
+* ``docs/make_demo.py`` runs on napari 0.10 again and still runs on napari
+  0.6.6 and 0.7.0.
+
 v0.1.1 (2026-11-26)
 -------------------
 
