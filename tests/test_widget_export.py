@@ -222,3 +222,128 @@ def test_import_rejects_values_beyond_float32(widget, tmp_path, monkeypatch):
     widget._import_boxes()
     assert len(lyr.bounding_boxes) == 0
     assert "Import failed" in widget.status_label.text()
+
+
+@pytest.mark.parametrize(
+    ("typed_name", "selected_filter", "existing_name"),
+    [
+        ("boxes", "NumPy Array (*.npy)", "boxes.npy"),
+        ("boxes", "JSON (*.json)", "boxes.json"),
+    ],
+)
+def test_export_native_prompts_before_overwriting_appended_extension(
+    widget, layer, tmp_path, monkeypatch, typed_name, selected_filter, existing_name
+):
+    from qtpy.QtWidgets import QMessageBox
+
+    existing = tmp_path / existing_name
+    sentinel = b"KEEP_EXISTING_CONTENT"
+    existing.write_bytes(sentinel)
+
+    class _Dialog:
+        @staticmethod
+        def getSaveFileName(*a, **k):
+            return (str(tmp_path / typed_name), selected_filter)
+
+    monkeypatch.setattr("napari_turbobox.widget.QFileDialog", _Dialog)
+
+    calls = []
+
+    def _ask_no(parent, title, text, buttons, default_button):
+        calls.append((buttons, default_button))
+        return QMessageBox.No
+
+    monkeypatch.setattr(QMessageBox, "question", _ask_no)
+    status_before = widget.status_label.text()
+    widget._export_native(layer.bounding_boxes)
+    assert len(calls) == 1
+    assert calls[0][0] == (QMessageBox.Yes | QMessageBox.No)
+    assert calls[0][1] == QMessageBox.No
+    assert existing.read_bytes() == sentinel
+    assert widget.status_label.text() == status_before
+
+    def _ask_yes(parent, title, text, buttons, default_button):
+        calls.append((buttons, default_button))
+        return QMessageBox.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", _ask_yes)
+    widget._export_native(layer.bounding_boxes)
+    assert len(calls) == 2
+    assert existing.read_bytes() != sentinel
+    if existing_name.endswith(".json"):
+        assert np.array(json.loads(existing.read_text())).shape == (1, 2, 3)
+    else:
+        assert np.load(existing).shape == (1, 2, 3)
+    assert "Exported" in widget.status_label.text()
+
+
+def test_export_coco_prompts_before_overwriting_appended_extension(widget, layer, tmp_path, monkeypatch):
+    from qtpy.QtWidgets import QMessageBox
+
+    existing = tmp_path / "ann.json"
+    sentinel = '{"keep": true}'
+    existing.write_text(sentinel)
+
+    class _Dialog:
+        @staticmethod
+        def getSaveFileName(*a, **k):
+            return (str(tmp_path / "ann"), "COCO JSON (*.json)")
+
+    monkeypatch.setattr("napari_turbobox.widget.QFileDialog", _Dialog)
+
+    calls = []
+
+    def _ask_no(parent, title, text, buttons, default_button):
+        calls.append((buttons, default_button))
+        return QMessageBox.No
+
+    monkeypatch.setattr(QMessageBox, "question", _ask_no)
+    status_before = widget.status_label.text()
+    widget._export_coco(layer, layer.bounding_boxes)
+    assert len(calls) == 1
+    assert calls[0][0] == (QMessageBox.Yes | QMessageBox.No)
+    assert calls[0][1] == QMessageBox.No
+    assert existing.read_text() == sentinel
+    assert widget.status_label.text() == status_before
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    widget._export_coco(layer, layer.bounding_boxes)
+    coco = json.loads(existing.read_text())
+    assert len(coco["annotations"]) == 4
+    assert "Exported" in widget.status_label.text()
+
+
+def test_export_no_extra_prompt_when_path_unchanged_or_file_absent(widget, layer, tmp_path, monkeypatch):
+    from qtpy.QtWidgets import QMessageBox
+
+    def _must_not_prompt(*a, **k):
+        raise AssertionError("Unexpected overwrite prompt")
+
+    monkeypatch.setattr(QMessageBox, "question", _must_not_prompt)
+
+    # 1. Existing file whose extension was already in the dialog-confirmed path (native .npy)
+    existing_npy = tmp_path / "exact.npy"
+    existing_npy.write_bytes(b"old")
+    monkeypatch.setattr("napari_turbobox.widget.QFileDialog", _fake_save(existing_npy))
+    widget._export_native(layer.bounding_boxes)
+    assert np.load(existing_npy).shape == (1, 2, 3)
+
+    # 2. Existing file whose extension was already in the dialog-confirmed path (native .json)
+    existing_json = tmp_path / "exact.json"
+    existing_json.write_text("[]")
+    monkeypatch.setattr("napari_turbobox.widget.QFileDialog", _fake_save(existing_json))
+    widget._export_native(layer.bounding_boxes)
+    assert np.array(json.loads(existing_json.read_text())).shape == (1, 2, 3)
+
+    # 3. Existing file whose extension was already in the dialog-confirmed path (COCO .json)
+    existing_coco = tmp_path / "exact_coco.json"
+    existing_coco.write_text("{}")
+    monkeypatch.setattr("napari_turbobox.widget.QFileDialog", _fake_save(existing_coco))
+    widget._export_coco(layer, layer.bounding_boxes)
+    assert len(json.loads(existing_coco.read_text())["annotations"]) == 4
+
+    # 4. Appended extension when the final file does not yet exist
+    fresh = tmp_path / "brand_new"
+    monkeypatch.setattr("napari_turbobox.widget.QFileDialog", _fake_save(fresh))
+    widget._export_native(layer.bounding_boxes)
+    assert (tmp_path / "brand_new.npy").exists()

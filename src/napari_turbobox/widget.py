@@ -8,6 +8,7 @@ deletes boxes, imports and exports them, and shows the layer's undo settings.
 from __future__ import annotations
 
 import logging
+import os
 
 import numpy as np
 from napari import Viewer
@@ -21,6 +22,7 @@ from qtpy.QtWidgets import (
     QInputDialog,
     QLabel,
     QListWidget,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -603,6 +605,19 @@ class BoundingBoxControlWidget(QWidget):
                     return (spatial[0],) * (layer.ndim - len(spatial)) + spatial
         return None
 
+    def _confirm_overwrite(self, chosen: str, final: str) -> bool:
+        """Ask before overwriting ``final`` when an appended extension changed the path."""
+        if final == chosen or not os.path.exists(final):
+            return True
+        reply = QMessageBox.question(
+            self,
+            "Overwrite existing file?",
+            f"{final} already exists.\nDo you want to replace it?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        return reply == QMessageBox.Yes
+
     def _export_native(self, boxes: np.ndarray) -> None:
         """Save the (N, 2, D) array as .npy, or as nested lists for JSON."""
         filename, selected_filter = QFileDialog.getSaveFileName(
@@ -610,6 +625,7 @@ class BoundingBoxControlWidget(QWidget):
         )
         if not filename:
             return
+        chosen = filename
         wants_json = filename.lower().endswith(".json") or (
             "json" in (selected_filter or "").lower() and not filename.lower().endswith(".npy")
         )
@@ -618,11 +634,15 @@ class BoundingBoxControlWidget(QWidget):
 
             if not filename.lower().endswith(".json"):
                 filename += ".json"
+            if not self._confirm_overwrite(chosen, filename):
+                return
             with open(filename, "w") as f:
                 json.dump(boxes.tolist(), f, indent=2)
         else:
             if not filename.endswith(".npy"):  # np.save appends ".npy" by this rule
                 filename += ".npy"
+            if not self._confirm_overwrite(chosen, filename):
+                return
             np.save(filename, boxes)
         self.status_label.setText(f"✅ Exported {boxes.shape[0]} bboxes to {filename}")
         logger.info("Exported bboxes to:%s", filename)
@@ -637,8 +657,11 @@ class BoundingBoxControlWidget(QWidget):
         )
         if not filename:
             return
+        chosen = filename
         if not filename.endswith(".json"):
             filename += ".json"
+        if not self._confirm_overwrite(chosen, filename):
+            return
         coco = boxes_to_coco(boxes, self._export_image_shape(layer))
         with open(filename, "w") as f:
             json.dump(coco, f, indent=2)
@@ -649,8 +672,6 @@ class BoundingBoxControlWidget(QWidget):
 
     def _export_yolo(self, layer, boxes: np.ndarray) -> None:
         """Write one YOLO .txt per image into a chosen directory, overwriting same-named files."""
-        import os
-
         from .export import boxes_to_yolo
 
         directory = QFileDialog.getExistingDirectory(self, "Export YOLO labels to directory")
